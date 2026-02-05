@@ -4,6 +4,7 @@ Milvus索引构建模块
 
 import logging
 import time
+import os
 from typing import List, Dict, Any, Optional
 
 from pymilvus import MilvusClient, DataType, CollectionSchema, FieldSchema
@@ -21,7 +22,8 @@ class MilvusIndexConstructionModule:
                  port: int = 19530,
                  collection_name: str = "cooking_knowledge",
                  dimension: int = 512,
-                 model_name: str = "BAAI/bge-small-zh-v1.5"):
+                 model_name: str = "BAAI/bge-small-zh-v1.5",
+                 local_model_path: Optional[str] = None):
         """
         初始化Milvus索引构建模块
 
@@ -31,12 +33,14 @@ class MilvusIndexConstructionModule:
             collection_name: 集合名称
             dimension: 向量维度
             model_name: 嵌入模型名称
+            local_model_path: 本地模型路径，如果指定则从本地加载
         """
         self.host = host
         self.port = port
         self.collection_name = collection_name
         self.dimension = dimension
         self.model_name = model_name
+        self.local_model_path = local_model_path
         
         self.client = None
         self.embeddings = None
@@ -80,11 +84,19 @@ class MilvusIndexConstructionModule:
         """初始化嵌入模型"""
         logger.info(f"正在初始化嵌入模型: {self.model_name}")
         
-        self.embeddings = HuggingFaceEmbeddings(
-            model_name=self.model_name,
-            model_kwargs={'device': 'cpu'},
-            encode_kwargs={'normalize_embeddings': True}
-        )
+        if self.local_model_path and os.path.exists(self.local_model_path):
+            logger.info(f"从本地路径加载模型: {self.local_model_path}")
+            self.embeddings = HuggingFaceEmbeddings(
+                model_name=self.local_model_path,
+                model_kwargs={'device': 'cpu'},
+                encode_kwargs={'normalize_embeddings': True}
+            )
+        else:
+            self.embeddings = HuggingFaceEmbeddings(
+                model_name=self.model_name,
+                model_kwargs={'device': 'cpu'},
+                encode_kwargs={'normalize_embeddings': True}
+            )
         
         logger.info("嵌入模型初始化完成")
     

@@ -3,7 +3,7 @@
 """
 
 from dataclasses import dataclass
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 
 @dataclass
 class GraphRAGConfig:
@@ -24,6 +24,7 @@ class GraphRAGConfig:
     # 模型配置
     embedding_model: str = "BAAI/bge-small-zh-v1.5"
     llm_model: str = "kimi-k2-0711-preview"
+    local_model_path: Optional[str] = None
 
     # 检索配置（LightRAG Round-robin策略）
     top_k: int = 5
@@ -45,6 +46,8 @@ class GraphRAGConfig:
     @classmethod
     def from_dict(cls, config_dict: Dict[str, Any]) -> 'GraphRAGConfig':
         """从字典创建配置对象"""
+        # 确保local_model_path是可选的
+        config_dict.setdefault('local_model_path', None)
         return cls(**config_dict)
     
     def to_dict(self) -> Dict[str, Any]:
@@ -61,6 +64,7 @@ class GraphRAGConfig:
             'embedding_model': self.embedding_model,
             'llm_model': self.llm_model,
             'top_k': self.top_k,
+            'local_model_path': self.local_model_path,
 
             'temperature': self.temperature,
             'max_tokens': self.max_tokens,
@@ -70,4 +74,4 @@ class GraphRAGConfig:
         }
 
 # 默认配置实例
-DEFAULT_CONFIG = GraphRAGConfig() 
+DEFAULT_CONFIG = GraphRAGConfig(local_model_path="C:/Users/86147/Desktop/self-study/RAG-Plus/model/bge-small-zh-v1.5") 

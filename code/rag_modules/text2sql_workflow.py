@@ -356,7 +356,7 @@ class Text2SQLWorkflow:
             return False
         return True
     
-    def _execute_sql_directly(self, sql: str) -> Optional[List[Dict[str, Any]]:
+    def _execute_sql_directly(self, sql: str) -> Optional[List[Dict[str, Any]]]:
         """直接执行SQL查询"""
         # 这里应该是实际的数据库执行逻辑
         # 由于没有实际的数据库连接，返回模拟数据

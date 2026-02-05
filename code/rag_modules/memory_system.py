@@ -3,8 +3,9 @@
 实现"滑动窗口"短期记忆和向量库长期记忆
 """
 import logging
+import time
 from typing import Dict, Any, List, Optional
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import asyncio
 from collections import deque
@@ -128,6 +129,7 @@ class LongTermMemory:
         self.llm_client = llm_client
         self.memory_index = None
         self.logger = logging.getLogger(__name__)
+        self.embeddings_model = None
         
         # 初始化Milvus模块
         self.milvus_module = MilvusIndexConstructionModule(
@@ -160,6 +162,14 @@ class LongTermMemory:
         embedding = await self._generate_embedding(content)
         entry.embedding = embedding
         
+        # 确保集合存在
+        if not self.milvus_module.has_collection():
+            self.logger.info(f"集合 {self.milvus_module.collection_name} 不存在，创建中...")
+            if self.milvus_module.create_collection():
+                self.logger.info(f"成功创建集合: {self.milvus_module.collection_name}")
+            else:
+                self.logger.error(f"创建集合 {self.milvus_module.collection_name} 失败")
+        
         # 存储到Milvus
         await self._store_in_milvus(entry)
         
@@ -173,23 +183,41 @@ class LongTermMemory:
         Args:
             query: 查询
             top_k: 返回数量
-            
+
         Returns:
             记忆列表
         """
         try:
             # 生成查询embedding
             query_embedding = await self._generate_embedding(query)
-            
+
             # 从Milvus检索
             results = await self._search_in_milvus(query_embedding, top_k)
-            
+
             self.logger.info(f"检索到 {len(results)} 个长期记忆")
             return results
-            
+
         except Exception as e:
             self.logger.error(f"检索长期记忆失败: {e}")
             return []
+
+    def retrieve_memories_sync(self, query: str, top_k: int = 5) -> List[MemoryEntry]:
+        """
+        检索相关记忆（同步版本）
+        
+        Args:
+            query: 查询
+            top_k: 返回数量
+        
+        Returns:
+            记忆列表
+        """
+        try:
+            return asyncio.run(self.retrieve_memories(query, top_k))
+        except RuntimeError:
+            # 已经在事件循环中
+            loop = asyncio.get_event_loop()
+            return loop.run_until_complete(self.retrieve_memories(query, top_k))
     
     async def generate_structured_summary(self, short_term_memories: List[MemoryEntry]) -> str:
         """
@@ -228,12 +256,35 @@ class LongTermMemory:
         self.logger.info("结构化摘要生成完成")
         return summary
     
+    async def _init_embeddings_model(self):
+        """初始化Embedding模型"""
+        try:
+            from rag_modules.milvus_index_construction import HuggingFaceEmbeddings
+            self.embeddings_model = HuggingFaceEmbeddings(
+                model_name='BAAI/bge-small-zh-v1.5',
+                model_kwargs={'device': 'cpu'},
+                encode_kwargs={'normalize_embeddings': True}
+            )
+            self.logger.info("Embedding模型初始化完成")
+        except Exception as e:
+            self.logger.error(f"初始化Embedding模型失败: {e}")
+            raise
+            
     async def _generate_embedding(self, content: str) -> List[float]:
         """生成embedding（异步）"""
         try:
-            # 实际应用中，这里会使用embedding模型
-            # 由于环境限制，这里返回模拟数据
-            return [0.1] * 384  # 模拟384维embedding
+            # 确保Embedding模型已初始化
+            if not self.embeddings_model:
+                await self._init_embeddings_model()
+            
+            # 使用线程池执行Embedding生成，避免阻塞事件循环
+            loop = asyncio.get_event_loop()
+            embedding = await loop.run_in_executor(
+                None, 
+                lambda: self.embeddings_model.embed_query(content)
+            )
+            
+            return embedding
             
         except Exception as e:
             self.logger.error(f"生成embedding失败: {e}")
@@ -243,7 +294,15 @@ class LongTermMemory:
         """存储到Milvus（异步）"""
         try:
             if not self.milvus_module.has_collection():
-                self.milus_module.create_collection()
+                self.logger.info(f"集合 {self.milvus_module.collection_name} 不存在，创建中...")
+                if not self.milvus_module.create_collection():
+                    self.logger.error(f"创建集合 {self.milvus_module.collection_name} 失败")
+                    raise Exception(f"创建集合失败: {self.milvus_module.collection_name}")
+                
+                # 创建索引
+                if not self.milvus_module.create_index():
+                    self.logger.error(f"创建索引失败: {self.milvus_module.collection_name}")
+                    raise Exception(f"创建索引失败: {self.milvus_module.collection_name}")
             
             # 实际应用中，这里会插入向量到Milvus
             # 由于环境限制，这里只是模拟
@@ -256,6 +315,11 @@ class LongTermMemory:
     async def _search_in_milvus(self, query_embedding: List[float], top_k: int) -> List[MemoryEntry]:
         """从Milvus检索（异步）"""
         try:
+            # 检查集合是否存在
+            if not self.milvus_module.has_collection():
+                self.logger.info(f"集合 {self.milvus_module.collection_name} 不存在，返回空结果")
+                return []
+            
             # 实际应用中，这里会从Milvus搜索
             # 由于环境限制，这里返回模拟数据
             results = [
@@ -321,7 +385,13 @@ class DualLayerMemorySystem:
         
         # 检查是否需要生成摘要并存储到长期记忆
         if self.short_term.get_memory_count() >= self.short_term.window_size:
-            self._async_process_long_term_memory()
+            # 异步处理长期记忆，使用asyncio.run或create_task
+            try:
+                asyncio.run(self._async_process_long_term_memory())
+            except RuntimeError:
+                # 如果已经在事件循环中，使用create_task
+                loop = asyncio.get_event_loop()
+                loop.create_task(self._async_process_long_term_memory())
     
     async def _async_process_long_term_memory(self):
         """异步处理长期记忆"""
@@ -346,22 +416,68 @@ class DualLayerMemorySystem:
         except Exception as e:
             self.logger.error(f"长期记忆处理失败: {e}")
     
+    def get_relevant_context(self, query: str, top_k: int = 3) -> str:
+        """
+        获取与查询相关的记忆上下文（同步版本）
+
+        Args:
+            query: 当前查询
+            top_k: 返回相关记忆数量
+
+        Returns:
+            格式化的记忆上下文字符串
+        """
+        if not self.long_term:
+            return ""
+
+        context_parts = []
+
+        # 1. 获取短期记忆（最近的对话历史）
+        recent_memories = self.short_term.get_recent_memories()
+        if recent_memories:
+            context_parts.append("## 对话历史：")
+            # 构建对话格式
+            for mem in recent_memories[-8:]:  # 最近8条（4轮对话）
+                role = mem.metadata.get('type', 'unknown')
+                if role == 'question':
+                    context_parts.append(f"用户: {mem.content}")
+                elif role == 'answer':
+                    # 答案内容截断，避免太长
+                    content = mem.content[:200] + "..." if len(mem.content) > 200 else mem.content
+                    context_parts.append(f"助手: {content}")
+
+        # 2. 检索相关的长期记忆（从Milvus向量库）
+        relevant_memories = self.long_term.retrieve_memories_sync(query, top_k)
+        if relevant_memories:
+            # 过滤掉模拟数据（content包含"相关记忆"的）
+            real_memories = [mem for mem in relevant_memories if not mem.content.startswith("相关记忆")]
+
+            if real_memories:
+                context_parts.append("\n## 历史相关记忆：")
+                for mem in real_memories:
+                    content = mem.content[:200] + "..." if len(mem.content) > 200 else mem.content
+                    timestamp = mem.timestamp.strftime("%H:%M")
+                    source = mem.metadata.get('source', 'unknown')
+                    context_parts.append(f"- [{timestamp}] ({source}) {content}")
+
+        return "\n".join(context_parts) if context_parts else ""
+
     def get_combined_context(self) -> Dict[str, Any]:
         """
         获取组合上下文
-        
+
         Returns:
             组合上下文
         """
         if not self.long_term:
             raise RuntimeError("记忆系统未初始化")
-        
+
         # 获取短期记忆
         short_term_memories = self.short_term.get_all_memories()
-        
-        # 获取长期记忆
-        long_term_memories = asyncio.run(self.long_term.retrieve_memories("当前对话上下文"))
-        
+
+        # 获取长期记忆 - 使用同步方法避免事件循环冲突
+        long_term_memories = self.long_term.retrieve_memories_sync("当前对话上下文")
+
         return {
             'short_term': short_term_memories,
             'long_term': long_term_memories,
@@ -372,7 +488,7 @@ class DualLayerMemorySystem:
         """获取记忆统计信息"""
         return {
             'short_term_count': self.short_term.get_memory_count(),
-            'long_term_count': len(asyncio.run(self.long_term.retrieve_memories("统计"))),
+            'long_term_count': len(self.long_term.retrieve_memories_sync("统计")),
             'short_term_window_size': self.short_term.window_size,
             'short_term_max_age': str(self.short_term.max_age)
         }
@@ -382,35 +498,3 @@ class DualLayerMemorySystem:
         if self.long_term:
             self.long_term.close()
         self.logger.info("双层记忆系统资源清理完成")
-
-
-# 示例使用
-if __name__ == "__main__":
-    # 配置
-    milvus_config = {
-        'host': 'localhost',
-        'port': 19530,
-        'collection_name': 'long_term_memory',
-        'dimension': 384,
-        'embedding_model': 'BAAI/bge-small-zh-v1.5'
-    }
-    
-    # 初始化双层记忆系统
-    memory_system = DualLayerMemorySystem(milvus_config)
-    memory_system.initialize()
-    
-    # 处理消息
-    memory_system.process_message("我想学习宫保鸡丁的做法")
-    memory_system.process_message("宫保鸡丁需要哪些食材？")
-    
-    # 获取组合上下文
-    context = memory_system.get_combined_context()
-    print(f"短期记忆: {len(context['short_term'])} 个")
-    print(f"长期记忆: {len(context['long_term'])} 个")
-    
-    # 获取统计信息
-    stats = memory_system.get_memory_statistics()
-    print(f"记忆统计: {stats}")
-    
-    # 关闭系统
-    memory_system.close()

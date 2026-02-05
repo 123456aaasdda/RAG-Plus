@@ -1,6 +1,6 @@
 """
 基于图RAG的智能烹饪助手 - 主程序
-整合传统检索和图RAG检索，实现真正的图数据优势
+整合传统检索和图RAG检索,实现真正的图数据优势
 """
 
 import os
@@ -44,9 +44,9 @@ class AdvancedGraphRAGSystem:
     3. 图结构推理：多跳遍历、子图提取、关系推理
     4. 查询复杂度分析：深度理解用户意图
     5. 自适应学习：基于反馈优化系统性能
-    6. 多Agent协作：Router + Planner混合编排
-    7. Text2SQL工作流：双层容错机制
-    8. 高级RAG：多模态处理、混合检索、RAGAS评估
+    6. 多Agent协作:Router + Planner混合编排
+    7. Text2SQL工作流:双层容错机制
+    8. 高级RAG:多模态处理、混合检索、RAGAS评估
     9. 双层记忆：短期滑动窗口 + 长期向量记忆
     """
     
@@ -93,7 +93,8 @@ class AdvancedGraphRAGSystem:
                 port=self.config.milvus_port,
                 collection_name=self.config.milvus_collection_name,
                 dimension=self.config.milvus_dimension,
-                model_name=self.config.embedding_model
+                model_name=self.config.embedding_model,
+                local_model_path=self.config.local_model_path
             )
             
             # 3. 生成模块
@@ -166,6 +167,13 @@ class AdvancedGraphRAGSystem:
             }
             self.memory_system = memory_system.DualLayerMemorySystem(memory_milvus_config)
             self.memory_system.initialize(self.config.llm_model)
+            
+            # 确保长期记忆集合存在
+            if not self.memory_system.long_term.milvus_module.has_collection():
+                print("长期记忆集合不存在，正在创建...")
+                self.memory_system.long_term.milvus_module.create_collection()
+                self.memory_system.long_term.milvus_module.create_index()
+                print("✅ 长期记忆集合创建完成")
             
             print("✅ 高级图RAG系统初始化完成！")
             
@@ -324,20 +332,29 @@ class AdvancedGraphRAGSystem:
                     search_type = doc.metadata.get('search_type', doc.metadata.get('route_strategy', 'unknown'))
                     score = doc.metadata.get('final_score', doc.metadata.get('relevance_score', 0))
                     doc_info.append(f"{recipe_name}({search_type}, {score:.3f})")
-                
+
                 print(f"📋 找到 {len(relevant_docs)} 个相关文档: {', '.join(doc_info[:3])}")
                 if len(doc_info) > 3:
                     print(f"    等 {len(relevant_docs)} 个结果...")
             else:
                 # 保持返回值签名一致：始终返回 (result, analysis)
                 return "抱歉，没有找到相关的烹饪信息。请尝试其他问题。", analysis
-            
-            # 6. 生成回答
+
+            # 6. 获取记忆上下文
+            memory_context = ""
+            if self.memory_system:
+                memory_context = self.memory_system.get_relevant_context(question, top_k=3)
+                if memory_context:
+                    print(f"🧠 融入记忆上下文...")
+
+            # 7. 生成回答
             print("🎯 智能生成回答...")
-            
+
             if stream:
                 try:
-                    for chunk_text in self.generation_module.generate_adaptive_answer_stream(question, relevant_docs):
+                    for chunk_text in self.generation_module.generate_adaptive_answer_stream(
+                        question, relevant_docs, memory_context=memory_context
+                    ):
                         print(chunk_text, end="", flush=True)
                     print("\n")
                     result = "流式输出完成"
@@ -345,9 +362,13 @@ class AdvancedGraphRAGSystem:
                     logger.error(f"流式输出过程中出现错误: {stream_error}")
                     print(f"\n⚠️ 流式输出中断，切换到标准模式...")
                     # 使用非流式作为后备
-                    result = self.generation_module.generate_adaptive_answer(question, relevant_docs)
+                    result = self.generation_module.generate_adaptive_answer(
+                        question, relevant_docs, memory_context=memory_context
+                    )
             else:
-                result = self.generation_module.generate_adaptive_answer(question, relevant_docs)
+                result = self.generation_module.generate_adaptive_answer(
+                    question, relevant_docs, memory_context=memory_context
+                )
             
             # 7. 添加到记忆系统
             self._add_to_memory(question, result)
@@ -385,7 +406,7 @@ class AdvancedGraphRAGSystem:
         
         return final_answer, None
     
-    def _merge_multi_agent_results(self, results: Dict[str, Any]) -> str:
+    def _merge_multi_agent_results(self, results: dict[str, any]) -> str:
         """合并多Agent结果"""
         if not results:
             return "没有可用的结果"

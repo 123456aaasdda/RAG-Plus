@@ -170,7 +170,7 @@ class RecipeGeneratorAgent(AgentBase):
 class KnowledgeRetrieverAgent(AgentBase):
     """知识检索Agent"""
     
-    def __init__(self, llm_client: GenerationIntegrationModule, rag_system: AdvancedGraphRAGSystem):
+    def __init__(self, llm_client: GenerationIntegrationModule, rag_system: AdvancedRAGSystem):
         super().__init__(AgentType.KNOWLEDGE_RETRIEVER, llm_client)
         self.rag_system = rag_system
     
@@ -420,7 +420,7 @@ class MultiAgentPlanner:
         else:
             return AgentType.KNOWLEDGE_RETRIEVER
     
-    async def execute_plan(self, plan: MultiAgentPlan, rag_system: Optional[AdvancedGraphRAGSystem] = None) -> MultiAgentPlan:
+    async def execute_plan(self, plan: MultiAgentPlan, rag_system: Optional[AdvancedRAGSystem] = None) -> MultiAgentPlan:
         """执行多Agent计划"""
         logger.info(f"执行计划: {plan.plan_id}")
         plan.status = "in_progress"
@@ -447,7 +447,7 @@ class MultiAgentPlanner:
         logger.info(f"计划执行完成: {plan.plan_id}")
         return plan
     
-    async def _execute_task(self, task: AgentTask, rag_system: Optional[AdvancedGraphRAGSystem] = None) -> Dict[str, Any]:
+    async def _execute_task(self, task: AgentTask, rag_system: Optional[AdvancedRAGSystem] = None) -> Dict[str, Any]:
         """执行单个任务"""
         logger.info(f"执行任务: {task.task_id} ({task.agent_type.value})")
         task.status = "in_progress"
@@ -508,7 +508,7 @@ class MultiAgentPlanner:
 class RouterPlannerSystem:
     """Router + Planner混合编排系统"""
     
-    def __init__(self, llm_client: GenerationIntegrationModule, traditional_retrieval, graph_rag_retrieval, rag_system: Optional[AdvancedGraphRAGSystem] = None):
+    def __init__(self, llm_client: GenerationIntegrationModule, traditional_retrieval, graph_rag_retrieval, rag_system: Optional[AdvancedRAGSystem] = None):
         self.llm_client = llm_client
         self.traditional_retrieval = traditional_retrieval
         self.graph_rag_retrieval = graph_rag_retrieval

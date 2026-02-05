@@ -35,14 +35,19 @@ class GenerationIntegrationModule:
 
         logger.info(f"生成模块初始化完成，模型: {model_name}")
 
-    def generate_adaptive_answer(self, question: str, documents: List[Document]) -> str:
+    def generate_adaptive_answer(self, question: str, documents: List[Document], memory_context: str = "") -> str:
         """
         智能统一答案生成
         自动适应不同类型的查询，无需预先分类
+
+        Args:
+            question: 用户问题
+            documents: 检索到的文档列表
+            memory_context: 记忆系统提供的上下文（近期对话 + 相关长期记忆）
         """
         # 构建上下文
         context_parts = []
-        
+
         for doc in documents:
             content = doc.page_content.strip()
             if content:
@@ -52,22 +57,39 @@ class GenerationIntegrationModule:
                     context_parts.append(f"[{level.upper()}] {content}")
                 else:
                     context_parts.append(content)
-        
+
         context = "\n\n".join(context_parts)
-        
+
         # LightRAG风格的统一提示词
         prompt = f"""
         作为一位专业的烹饪助手，请基于以下信息回答用户的问题。
 
         检索到的相关信息：
         {context}
+        """
 
+        # 如果有记忆上下文，添加到prompt中
+        if memory_context and memory_context.strip():
+            prompt += f"""
+
+        【最高优先级】对话历史和相关记忆：
+        {memory_context}
+
+        ⚠️ 特别注意：
+        1. 对话历史中的内容是用户之前明确讨论过的，具有最高优先级
+        2. 如果用户追问之前话题的细节（如口味、变体、调整），必须基于之前的对话内容回答
+        3. 仅当对话历史中没有相关信息时，才使用"检索到的相关信息"
+        4. 禁止因为检索到其他不相关菜品而忽略用户的对话上下文
+        """
+
+        prompt += f"""
         用户问题：{question}
 
         请提供准确、实用的回答。根据问题的性质：
         - 如果是询问多个菜品，请提供清晰的列表
         - 如果是询问具体制作方法，请提供详细步骤
         - 如果是一般性咨询，请提供综合性回答
+        - 如果用户有之前的对话历史，请考虑上下文的一致性和连贯性
 
         回答：
         """
@@ -88,13 +110,19 @@ class GenerationIntegrationModule:
             logger.error(f"LightRAG答案生成失败: {e}")
             return f"抱歉，生成回答时出现错误：{str(e)}"
     
-    def generate_adaptive_answer_stream(self, question: str, documents: List[Document], max_retries: int = 3):
+    def generate_adaptive_answer_stream(self, question: str, documents: List[Document], memory_context: str = "", max_retries: int = 3):
         """
         LightRAG风格的流式答案生成（带重试机制）
+
+        Args:
+            question: 用户问题
+            documents: 检索到的文档列表
+            memory_context: 记忆系统提供的上下文（近期对话 + 相关长期记忆）
+            max_retries: 最大重试次数
         """
         # 构建上下文
         context_parts = []
-        
+
         for doc in documents:
             content = doc.page_content.strip()
             if content:
@@ -103,22 +131,39 @@ class GenerationIntegrationModule:
                     context_parts.append(f"[{level.upper()}] {content}")
                 else:
                     context_parts.append(content)
-        
+
         context = "\n\n".join(context_parts)
-        
+
         # LightRAG风格的统一提示词
         prompt = f"""
         作为一位专业的烹饪助手，请基于以下信息回答用户的问题。
 
         检索到的相关信息：
         {context}
+        """
 
+        # 如果有记忆上下文，添加到prompt中
+        if memory_context and memory_context.strip():
+            prompt += f"""
+
+        【最高优先级】对话历史和相关记忆：
+        {memory_context}
+
+        ⚠️ 特别注意：
+        1. 对话历史中的内容是用户之前明确讨论过的，具有最高优先级
+        2. 如果用户追问之前话题的细节（如口味、变体、调整），必须基于之前的对话内容回答
+        3. 仅当对话历史中没有相关信息时，才使用"检索到的相关信息"
+        4. 禁止因为检索到其他不相关菜品而忽略用户的对话上下文
+        """
+
+        prompt += f"""
         用户问题：{question}
 
         请提供准确、实用的回答。根据问题的性质：
         - 如果是询问多个菜品，请提供清晰的列表
         - 如果是询问具体制作方法，请提供详细步骤
         - 如果是一般性咨询，请提供综合性回答
+        - 如果用户有之前的对话历史，请考虑上下文的一致性和连贯性
 
         回答：
         """
